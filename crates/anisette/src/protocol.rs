@@ -176,16 +176,35 @@ impl Identifier {
         self.0.into_bytes()
     }
 
-    /// Decodes an identifier from its standard Base64 representation.
+
+        /// Decodes an identifier from its Base64 representation.
+    ///
+    /// SideStore 0.7 sends an identifier whose Base64 payload is longer than
+    /// 16 bytes (the reference omnisette/Dadoum servers accept it and use the
+    /// first 16 bytes). Accept that form, a hyphenated UUID, and unpadded or
+    /// URL-safe Base64, normalizing everything to the first 16 bytes so
+    /// provisioning and get_headers agree on the same identity.
     ///
     /// # Errors
-    /// Returns an error unless standard Base64 decodes to exactly 16 bytes.
+    /// Returns an error unless the input yields at least 16 identifier bytes.
     pub fn decode(encoded: &str) -> Result<Self, InputError> {
-        let mut bytes = [0; 16];
-        match STANDARD.decode_slice(encoded, &mut bytes) {
-            Ok(16) => Ok(Self::from_bytes(bytes)),
-            _ => Err(InputError::InvalidIdentifier),
+        let trimmed = encoded.trim();
+        if let Ok(identifier) = Self::from_uuid(trimmed) {
+            return Ok(identifier);
         }
+        let mut normalized = trimmed.replace('-', "+").replace('_', "/");
+        while normalized.len() % 4 != 0 {
+            normalized.push('=');
+        }
+        let decoded = STANDARD
+            .decode(normalized.as_bytes())
+            .map_err(|_| InputError::InvalidIdentifier)?;
+        if decoded.len() < 16 {
+            return Err(InputError::InvalidIdentifier);
+        }
+        let mut bytes = [0; 16];
+        bytes.copy_from_slice(&decoded[..16]);
+        Ok(Self::from_bytes(bytes))
     }
 
     #[must_use]
